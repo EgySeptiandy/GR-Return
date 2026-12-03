@@ -5,6 +5,8 @@ import streamlit as st
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 import matplotlib.pyplot as plt
+import re
+import textwrap
 
 # ==========================================
 # KONFIGURASI HALAMAN (MOBILE-FIRST & THEME-SAFE)
@@ -247,6 +249,71 @@ def build_updated_database_excel(original_bytes, df_raw, df_data, df_today_repor
     out.seek(0)
     return out
 
+def clean_vendor_for_image(name):
+    """Menghapus kode dalam kurung seperti (F2-26) dan merapikan spasi"""
+    s = re.sub(r"\s*\([^)]*\)", "", str(name)).strip()
+    return s
+
+def render_report_image(df_report, tgl_laporan):
+    hari, tgl_lengkap, _ = format_tanggal_id(tgl_laporan)
+    df_img = df_report[COLS_REPORT].copy()
+    df_img["TGL"] = pd.to_datetime(df_img["TGL"]).dt.strftime("%d/%m/%Y")
+    df_img["QTY"] = df_img["QTY"].fillna(0).astype(int).astype(str)
+
+    # 1. Bersihkan kode dalam kurung & bungkus teks panjang (wrap) agar turun baris rapi
+    df_img["VENDOR NAME"] = df_img["VENDOR NAME"].apply(
+        lambda x: textwrap.fill(clean_vendor_for_image(x), width=25)
+    )
+    df_img["PROD"] = df_img["PROD"].apply(
+        lambda x: textwrap.fill(str(x).strip(), width=32)
+    )
+
+    # Hitung tinggi tiap baris secara dinamis berdasarkan jumlah baris teks ter-wrap
+    row_line_counts = [
+        max(str(r["VENDOR NAME"]).count("\n") + 1, str(r["PROD"]).count("\n") + 1)
+        for _, r in df_img.iterrows()
+    ]
+    total_lines = sum(row_line_counts) + 1.5
+    fig_height = max(2.4, 0.9 + total_lines * 0.32)
+
+    fig, ax = plt.subplots(figsize=(17, fig_height), dpi=220)
+    ax.axis("off")
+
+    plt.title(f"Pickup Return {hari}, {tgl_lengkap}", fontsize=15, fontweight="bold", pad=14, loc="center")
+
+    # Proporsi lebar kolom dioptimalkan agar Vendor Name & Prod lebih lega
+    col_widths = [0.062, 0.122, 0.052, 0.185, 0.092, 0.230, 0.038, 0.042, 0.072, 0.060, 0.045]
+    table = ax.table(
+        cellText=df_img.values,
+        colLabels=COLS_REPORT,
+        colWidths=col_widths,
+        loc="center",
+        cellLoc="center"
+    )
+    table.auto_set_font_size(False)
+    table.set_fontsize(8.5)
+
+    # Sesuaikan tinggi sel per baris agar teks 2 baris tidak sempit
+    base_unit_height = 1.0 / (total_lines + 0.5)
+    for (row, col), cell in table.get_celld().items():
+        cell.set_edgecolor("#444444")
+        cell.set_linewidth(0.6)
+        if row == 0:
+            cell.set_facecolor("#D9E1F2")
+            cell.get_text().set_weight("bold")
+            cell.set_height(base_unit_height * 1.4)
+        else:
+            lines_in_row = row_line_counts[row - 1]
+            cell.set_height(base_unit_height * (1.15 if lines_in_row == 1 else 1.85))
+            cell.set_facecolor("#FFFFFF" if row % 2 == 1 else "#F9FAFB")
+            if col in [3, 5]:
+                cell.get_text().set_horizontalalignment("left")
+
+    buf = io.BytesIO()
+    plt.savefig(buf, format="png", bbox_inches="tight", pad_inches=0.25, facecolor="white")
+    plt.close(fig)
+    buf.seek(0)
+    return buf
 # ==========================================
 # STATE MANAGEMENT
 # ==========================================
